@@ -82,7 +82,16 @@ namespace DOL.GS
             }
 
             if (SpellHandler == null && QueuedSpellHandler == null && _startSkillRequests.Count == 0)
+            {
                 Stop();
+
+                // Another thread may have added a request while this component was still registered.
+                lock (_startSkillRequestsLock)
+                {
+                    if (_startSkillRequests.Count > 0)
+                        ServiceObjectId.Register();
+                }
+            }
         }
 
         public bool RequestCastSpell(

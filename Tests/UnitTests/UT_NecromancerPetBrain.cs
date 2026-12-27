@@ -331,6 +331,33 @@ namespace DOL.GS.Tests
         }
 
         [Test]
+        public void Order_ShouldKeepCastingComponentRegistered_WhenAddedWhileItIsStopping()
+        {
+            TestCastingComponent castingComponent = new(_pet);
+            _pet.castingComponent = castingComponent;
+            ((GameLiving) _pet).castingComponent = castingComponent;
+            castingComponent.ServiceObjectId.Register();
+            ServiceObjectStore.UpdateAndGetView<CastingComponent>(GameLoop.GameLoopTime);
+
+            // Normally done by another thread.
+            castingComponent.OnStop = () =>
+            {
+                castingComponent.OnStop = null;
+                Order(1);
+                ReplyToLosChecks(LosCheckResponse.True);
+            };
+
+            castingComponent.Tick();
+            ServiceObjectStore.UpdateAndGetView<CastingComponent>(GameLoop.GameLoopTime);
+            Assert.That(castingComponent.ServiceObjectId.IsRegistered);
+
+            FinishCast();
+            ServiceObjectStore.UpdateAndGetView<CastingComponent>(GameLoop.GameLoopTime);
+            Assert.That(TestSpellHandler.Cast, Is.EqualTo(new[] { 1 }));
+            Assert.That(castingComponent.ServiceObjectId.IsRegistered, Is.False);
+        }
+
+        [Test]
         public void Refund_ShouldBeWhatWasSpent_WhenOwnerHadLessPowerThanCost()
         {
             _owner.Mana = 5;
@@ -567,6 +594,17 @@ namespace DOL.GS.Tests
             public bool Dead { get; set; }
             public override string Name => "target";
             public override bool IsAlive => !Dead;
+        }
+
+        private class TestCastingComponent(GameNPC owner) : NpcCastingComponent(owner)
+        {
+            public Action OnStop { get; set; }
+
+            protected override void Stop()
+            {
+                OnStop?.Invoke();
+                base.Stop();
+            }
         }
 
         private class TestSpellHandler(GameLiving caster, Spell spell, SpellLine spellLine) : SpellHandler(caster, spell, spellLine)
