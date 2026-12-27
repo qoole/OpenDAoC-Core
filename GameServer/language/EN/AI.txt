@@ -10,5 +10,9 @@ AI.Brain.Necromancer.PetTooFarBeLostSec:	Your servant is too far from you and wi
 AI.Brain.Necromancer.HaveLostBondToPet:		You have lost your bond to your servant.
 AI.Brain.Necromancer.SpellNoLongerInQueue:	The {0} spell is no longer in the {1}'s queue.
 AI.Brain.Necromancer.NoPower:				You don't have enough power to cast that!
+AI.Brain.Necromancer.SpellTargetLost:		The {0} did not cast {1}, its target is dead or gone.
+AI.Brain.Necromancer.PetUnableToCast:		The {0} did not cast {1}, it is stunned, mesmerized or silenced.
+AI.Brain.Necromancer.SpellNotCast:			The {0} did not cast {1}, the spell was interrupted or refused.
+AI.Brain.Necromancer.PowerReturned:			You regain {0} power.
 AI.Brain.StandardMobBrain.YouProtDist:		You are protecting {0} and distract {1}.
 

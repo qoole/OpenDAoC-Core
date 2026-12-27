@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using DOL.Events;
 using DOL.GS;
 using DOL.GS.PacketHandler;
@@ -19,8 +20,29 @@ namespace DOL.AI.Brain
         /// </summary>
         public override void Think()
         {
+            // Spells that were waiting for an attack round to finish are left in the queue if the pet stopped attacking in the meantime.
+            if (!Body.IsCasting && (HasSpellsQueued() || HasAttackSpellsQueued()) && Body.attackComponent.weaponAction?.IsAttackRoundFinished != false)
+                CheckSpellQueue();
+
+            RefundLostSpells();
             CheckTether();
             FSM.Think();
+        }
+
+        public override bool Stop()
+        {
+            if (!base.Stop())
+                return false;
+
+            // The pet must not be able to cast what is about to be refunded.
+            Body.castingComponent.ClearSpellHandlers();
+            Body.castingComponent.ClearStartSkillRequests();
+            ClearAttackSpellQueue();
+
+            foreach (Spell spell in _orderedSpells.Keys)
+                RefundSpell(spell, "AI.Brain.Necromancer.SpellNotCast", Body.Name, spell.Name);
+
+            return true;
         }
 
         public override void Attack(GameObject target)
@@ -44,8 +66,10 @@ namespace DOL.AI.Brain
 
         #region Events
 
-        public void OnOwnerFinishPetSpellCast(Spell spell, SpellLine spellLine, GameLiving target)
+        public void OnOwnerFinishPetSpellCast(Spell spell, SpellLine spellLine, GameLiving target, int powerSpent)
         {
+            _orderedSpells[spell] = new(target, powerSpent);
+
             if (Body.IsCasting)
                 MessageToOwner(LanguageMgr.GetTranslation((Owner as GamePlayer).Client.Account.Language, "AI.Brain.Necromancer.CastSpellAfterAction", Body.Name), eChatType.CT_System, Owner as GamePlayer);
 
@@ -83,6 +107,9 @@ namespace DOL.AI.Brain
                 switch ((args as CastFailedEventArgs).Reason)
                 {
                     case CastFailedEventArgs.Reasons.TargetTooFarAway:
+                        if (RefundSpell((args as CastFailedEventArgs).SpellHandler.Spell, "AI.Brain.Necromancer.ServantFarAwayToCast"))
+                            break;
+
                         MessageToOwner(LanguageMgr.GetTranslation((Owner as GamePlayer).Client.Account.Language, 
                             "AI.Brain.Necromancer.ServantFarAwayToCast"), eChatType.CT_SpellResisted, Owner as GamePlayer);
                         break;
@@ -96,6 +123,84 @@ namespace DOL.AI.Brain
             }
             else if (e == GameLivingEvent.AttackFinished)
                 Owner.Notify(GameLivingEvent.AttackFinished, Owner, args);
+        }
+
+        #endregion
+
+        #region Ordered Spells
+
+        // Spells the owner spent power on, until the pet either casts or loses them.
+        // `Skill` compares by ID, but two orders of the same spell must stay separate.
+        private readonly ConcurrentDictionary<Spell, OrderedSpell> _orderedSpells = new(ReferenceEqualityComparer.Instance);
+
+        private readonly record struct OrderedSpell(GameLiving Target, int PowerSpent);
+
+        public void OnSpellCast(Spell spell)
+        {
+            _orderedSpells.TryRemove(spell, out _);
+        }
+
+        public void OnSpellReplaced(Spell spell)
+        {
+            RefundSpell(spell, "AI.Brain.Necromancer.SpellNoLongerInQueue", spell.Name, Body.Name);
+        }
+
+        /// <summary>
+        /// Gives the power spent on a spell back to the owner and tells them why. Must only be called if the pet can no longer cast it.
+        /// </summary>
+        /// <returns>False if the spell wasn't ordered by the owner, or was already cast or refunded.</returns>
+        public bool RefundSpell(Spell spell, string reasonTranslationId, params ReadOnlySpan<object> args)
+        {
+            if (!_orderedSpells.TryRemove(spell, out OrderedSpell orderedSpell))
+                return false;
+
+            if (!Owner.IsAlive)
+                return true;
+
+            GamePlayer playerOwner = Owner as GamePlayer;
+            string message = LanguageMgr.GetTranslation(playerOwner.Client.Account.Language, reasonTranslationId, args);
+            int powerReturned = Owner.ChangeMana(Owner, eManaChangeType.Spell, orderedSpell.PowerSpent);
+
+            if (powerReturned > 0)
+                message += $" {LanguageMgr.GetTranslation(playerOwner.Client.Account.Language, "AI.Brain.Necromancer.PowerReturned", powerReturned)}";
+
+            MessageToOwner(message, eChatType.CT_SpellResisted, playerOwner);
+            return true;
+        }
+
+        /// <summary>
+        /// Refunds every spell that is no longer held by either a queue or the casting component. This covers all the ways a cast can fail.
+        /// The value returned by <see cref="CastSpell"/> can't be used for this, since it can be false when a LoS check is pending.
+        /// </summary>
+        private void RefundLostSpells()
+        {
+            foreach ((Spell spell, OrderedSpell orderedSpell) in _orderedSpells)
+            {
+                if (IsQueued(m_spellQueue, spell) || IsQueued(m_attackSpellQueue, spell) || Body.castingComponent.IsSpellPending(spell))
+                    continue;
+
+                string reasonTranslationId;
+
+                if (!IsValidTarget(spell, orderedSpell.Target))
+                    reasonTranslationId = "AI.Brain.Necromancer.SpellTargetLost";
+                else if (Body.IsCrowdControlled || Body.IsSilenced)
+                    reasonTranslationId = "AI.Brain.Necromancer.PetUnableToCast";
+                else
+                    reasonTranslationId = "AI.Brain.Necromancer.SpellNotCast";
+
+                RefundSpell(spell, reasonTranslationId, Body.Name, spell.Name);
+            }
+
+            static bool IsQueued(ConcurrentQueue<SpellQueueEntry> queue, Spell spell)
+            {
+                foreach (SpellQueueEntry entry in queue)
+                {
+                    if (ReferenceEquals(entry.Spell, spell))
+                        return true;
+                }
+
+                return false;
+            }
         }
 
         #endregion
@@ -131,15 +236,8 @@ namespace DOL.AI.Brain
         {
             int spellsQueued = m_attackSpellQueue.Count;
 
-            for (int i = 0; i < spellsQueued; i++)
-            {
-                SpellQueueEntry entry = GetSpellFromAttackQueue();
-
-                if (entry == null || !CastSpell(entry.Spell, entry.SpellLine, entry.Target, true))
-                    continue;
-
-                RemoveSpellFromAttackQueue();
-            }
+            for (int i = 0; i < spellsQueued && TryRemoveSpellFromAttackQueue(out SpellQueueEntry entry); i++)
+                CastSpell(entry.Spell, entry.SpellLine, entry.Target, true);
         }
 
         /// <summary>
@@ -150,8 +248,7 @@ namespace DOL.AI.Brain
         {
             GameLiving spellTarget = target as GameLiving;
 
-            // Target must be alive, or this is a self spell, or this is a pbaoe spell.
-            if ((spellTarget != null && spellTarget.IsAlive) || spell.Target == eSpellTarget.SELF || spell.Range == 0)
+            if (IsValidTarget(spell, spellTarget))
             {
                 if (spell.CastTime > 0)
                     Body.attackComponent.StopAttack();
@@ -164,6 +261,12 @@ namespace DOL.AI.Brain
                 DebugMessageToOwner("Invalid target for spell '" + spell.Name + "'");
                 return false;
             }
+        }
+
+        private static bool IsValidTarget(Spell spell, GameLiving target)
+        {
+            // Target must be alive, or this is a self spell, or this is a pbaoe spell.
+            return target?.IsAlive == true || spell.Target is eSpellTarget.SELF || spell.Range == 0;
         }
 
         /// <summary>
@@ -215,20 +318,6 @@ namespace DOL.AI.Brain
         }
 
         /// <summary>
-        /// Fetches a spell from the queue without removing it; the spell is removed *after* the spell has finished casting.
-        /// </summary>
-        /// <returns>The next spell or null, if no spell is in the queue.</returns>
-        private SpellQueueEntry GetSpellFromAttackQueue()
-        {
-            m_attackSpellQueue.TryPeek(out SpellQueueEntry spellQueueEntry);
-
-            if (spellQueueEntry != null)
-                DebugMessageToOwner(string.Format("Grabbing spell '{0}' from the start of the queue in order to cast it", spellQueueEntry.Spell.Name));
-
-            return spellQueueEntry;
-        }
-
-        /// <summary>
         /// Removes the spell that is first in the queue.
         /// </summary>
         private bool TryRemoveSpellFromQueue(out SpellQueueEntry spellQueueEntry)
@@ -243,12 +332,13 @@ namespace DOL.AI.Brain
         /// <summary>
         /// Removes the spell that is first in the queue.
         /// </summary>
-        public void RemoveSpellFromAttackQueue()
+        private bool TryRemoveSpellFromAttackQueue(out SpellQueueEntry spellQueueEntry)
         {
-            m_attackSpellQueue.TryDequeue(out SpellQueueEntry spellQueueEntry);
+            if (!m_attackSpellQueue.TryDequeue(out spellQueueEntry))
+                return false;
 
-            if (spellQueueEntry != null)
-                DebugMessageToOwner(string.Format("Removing spell '{0}' from the start of the queue", spellQueueEntry.Spell.Name));
+            DebugMessageToOwner(string.Format("Removing spell '{0}' from the start of the queue", spellQueueEntry.Spell.Name));
+            return true;
         }
 
         /// <summary>
@@ -266,7 +356,7 @@ namespace DOL.AI.Brain
                 m_spellQueue.TryDequeue(out spellQueueEntry);
 
             if (spellQueueEntry != null)
-                MessageToOwner(LanguageMgr.GetTranslation((Owner as GamePlayer).Client.Account.Language, "AI.Brain.Necromancer.SpellNoLongerInQueue", spellQueueEntry.Spell.Name, Body.Name), eChatType.CT_Spell, Owner as GamePlayer);
+                OnSpellReplaced(spellQueueEntry.Spell);
 
             DebugMessageToOwner(string.Format("Adding spell '{0}' to the end of the queue", spell.Name));
             m_spellQueue.Enqueue(new SpellQueueEntry(spell, spellLine, target));
@@ -287,7 +377,7 @@ namespace DOL.AI.Brain
                 m_attackSpellQueue.TryDequeue(out spellQueueEntry);
 
             if (spellQueueEntry != null)
-                MessageToOwner(LanguageMgr.GetTranslation((Owner as GamePlayer).Client.Account.Language, "AI.Brain.Necromancer.SpellNoLongerInQueue", spellQueueEntry.Spell.Name, Body.Name), eChatType.CT_Spell, Owner as GamePlayer);
+                OnSpellReplaced(spellQueueEntry.Spell);
 
             DebugMessageToOwner(string.Format("Adding spell '{0}' to the end of the queue", spell.Name));
             m_attackSpellQueue.Enqueue(new SpellQueueEntry(spell, spellLine, target));

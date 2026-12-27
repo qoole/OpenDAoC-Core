@@ -234,6 +234,35 @@ namespace DOL.GS
             SpellHandler = null;
         }
 
+        /// <summary>
+        /// Drops the spells and abilities that were accepted but haven't started yet.
+        /// </summary>
+        public void ClearStartSkillRequests()
+        {
+            lock (_startSkillRequestsLock)
+            {
+                while (_startSkillRequests.TryDequeue(out StartSkillRequest request))
+                    request.ResetAndReturn();
+            }
+        }
+
+        /// <summary>
+        /// Whether this instance of a spell is being cast or is about to be.
+        /// </summary>
+        public virtual bool IsSpellPending(Spell spell)
+        {
+            lock (_startSkillRequestsLock)
+            {
+                foreach (StartSkillRequest request in _startSkillRequests)
+                {
+                    if (request is CastSpellRequest castSpellRequest && ReferenceEquals(castSpellRequest.Spell, spell))
+                        return true;
+                }
+            }
+
+            return ReferenceEquals(SpellHandler?.Spell, spell) || ReferenceEquals(QueuedSpellHandler?.Spell, spell);
+        }
+
         public virtual void OnOutOfRangeOrNoLos(GameObject target) { }
 
         public void ClearQueuedSpellHandler()
@@ -329,6 +358,8 @@ namespace DOL.GS
             private ISpellCastingAbilityHandler _spellCastingAbilityHandler;
             private GameLiving _target;
             private GamePlayer _losChecker; // Only used by NPCs.
+
+            public Spell Spell => _spell;
 
             public void Init(CastingComponent castingComponent, Spell spell, SpellLine spellLine, ISpellCastingAbilityHandler spellCastingAbilityHandler, GameLiving target, GamePlayer losChecker)
             {

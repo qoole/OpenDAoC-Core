@@ -3,6 +3,7 @@ using System.Threading;
 using DOL.AI.Brain;
 using DOL.GS.Keeps;
 using DOL.GS.PacketHandler;
+using DOL.GS.ServerProperties;
 using DOL.GS.Spells;
 using DOL.Language;
 
@@ -10,6 +11,8 @@ namespace DOL.GS
 {
     public class NpcCastingComponent : CastingComponent, ILosCheckListener
     {
+        private const int LOS_CHECK_REPLY_MARGIN = 1000;
+
         private readonly GameNPC _npcOwner;
         private readonly Dictionary<GameObject, List<SpellWaitingForLosCheck>> _spellsWaitingForLosCheck = new();
         private readonly Lock _spellsWaitingForLosCheckLock = new();
@@ -20,6 +23,9 @@ namespace DOL.GS
             get => base.QueuedSpellHandler;
             protected set
             {
+                if (value != null && base.QueuedSpellHandler != null)
+                    (_npcOwner.Brain as NecromancerPetBrain)?.OnSpellReplaced(base.QueuedSpellHandler.Spell);
+
                 base.QueuedSpellHandler = value;
 
                 if (base.QueuedSpellHandler != null)
@@ -48,7 +54,7 @@ namespace DOL.GS
             if (losChecker == null)
                 return base.RequestCastSpellInternal(spell, spellLine, spellCastingAbilityHandler, target, null);
 
-            SpellWaitingForLosCheck spellWaitingForLosCheck = new(spell, spellLine);
+            SpellWaitingForLosCheck spellWaitingForLosCheck = new(spell, spellLine, GameLoop.GameLoopTime + Properties.LOS_CHECK_TIMEOUT + LOS_CHECK_REPLY_MARGIN);
 
             lock (_spellsWaitingForLosCheckLock)
             {
@@ -63,6 +69,23 @@ namespace DOL.GS
             // Consider the NPC is casting until we know it doesn't have LoS against this target.
             // This prevents it from moving while waiting for a LoS check.
             return LastNegativeLosCheckTarget != target;
+        }
+
+        public override bool IsSpellPending(Spell spell)
+        {
+            lock (_spellsWaitingForLosCheckLock)
+            {
+                foreach (List<SpellWaitingForLosCheck> list in _spellsWaitingForLosCheck.Values)
+                {
+                    foreach (SpellWaitingForLosCheck spellWaitingForLosCheck in list)
+                    {
+                        if (ReferenceEquals(spellWaitingForLosCheck.Spell, spell))
+                            return !spellWaitingForLosCheck.IsExpired;
+                    }
+                }
+            }
+
+            return base.IsSpellPending(spell);
         }
 
         protected override GamePlayer GetLosChecker(GameLiving target)
@@ -108,6 +131,8 @@ namespace DOL.GS
 
         public override void OnSpellCast(Spell spell)
         {
+            (_npcOwner.Brain as NecromancerPetBrain)?.OnSpellCast(spell);
+
             if (!spell.IsHarmful || !spell.IsInstantCast)
                 return;
 
@@ -147,7 +172,7 @@ namespace DOL.GS
 
             lock (_spellsWaitingForLosCheckLock)
             {
-                if (!_spellsWaitingForLosCheck.TryGetValue(target, out var list))
+                if (!_spellsWaitingForLosCheck.TryGetValue(target, out var list) || list.Count == 0)
                     return;
 
                 if (response is LosCheckResponse.True)
@@ -157,15 +182,22 @@ namespace DOL.GS
                         Spell spell = spellWaitingForLosCheck.Spell;
                         SpellLine spellLine = spellWaitingForLosCheck.SpellLine;
 
-                        if (spellLine != null && spell != null)
+                        if (spellLine != null && spell != null && !spellWaitingForLosCheck.IsExpired)
                             base.RequestCastSpellInternal(spell, spellLine, null, target as GameLiving, losChecker);
                     }
                 }
                 else
                 {
                     OnOutOfRangeOrNoLos(target);
+                    bool isRefunded = false;
 
-                    if (_npcOwner is NecromancerPet necromancerPet && necromancerPet.Owner is GamePlayer playerOwner)
+                    if (_npcOwner.Brain is NecromancerPetBrain necromancerPetBrain)
+                    {
+                        foreach (SpellWaitingForLosCheck spellWaitingForLosCheck in list)
+                            isRefunded |= necromancerPetBrain.RefundSpell(spellWaitingForLosCheck.Spell, "AI.Brain.Necromancer.PetCantSeeTarget", _npcOwner.Name);
+                    }
+
+                    if (!isRefunded && _npcOwner is NecromancerPet necromancerPet && necromancerPet.Owner is GamePlayer playerOwner)
                     {
                         string message = LanguageMgr.GetTranslation(playerOwner.Client.Account.Language, "AI.Brain.Necromancer.PetCantSeeTarget", _npcOwner.Name);
                         NecromancerPetBrain.MessageToOwner(message, eChatType.CT_SpellResisted, playerOwner);
@@ -237,6 +269,10 @@ namespace DOL.GS
             }
         }
 
-        private readonly record struct SpellWaitingForLosCheck(Spell Spell, SpellLine SpellLine);
+        // No reply is received if the LoS check couldn't be sent, or if the target has left the region.
+        private readonly record struct SpellWaitingForLosCheck(Spell Spell, SpellLine SpellLine, long ExpireTime)
+        {
+            public bool IsExpired => GameServiceUtils.ShouldTick(ExpireTime);
+        }
     }
 }

@@ -8,6 +8,10 @@ AI.Brain.Necromancer.PetTooFarBeLostSec:	Euer Diener hat sich zu weit von Euch e
 AI.Brain.Necromancer.HaveLostBondToPet:		Ihr habt die Verbindung zu Eurem Diener verloren.
 AI.Brain.Necromancer.SpellNoLongerInQueue:	Der {0} Zauberspruch steht nicht länger in der {1}-Warteschlange.
 AI.Brain.Necromancer.NoPower:			Ihr habt nicht genug Magiekraft für diesen Zauberspruch!
+AI.Brain.Necromancer.SpellTargetLost:		{0} hat {1} nicht gezaubert, das Ziel ist tot oder verschwunden.
+AI.Brain.Necromancer.PetUnableToCast:		{0} hat {1} nicht gezaubert, da er betäubt, hypnotisiert oder verstummt ist.
+AI.Brain.Necromancer.SpellNotCast:			{0} hat {1} nicht gezaubert, der Zauberspruch wurde unterbrochen oder war nicht möglich.
+AI.Brain.Necromancer.PowerReturned:			Ihr erhaltet {0} Magiekraft zurück.
 
 # StandardMob
 AI.Brain.StandardMobBrain.YouProtDist:		Ihr beschützt {0} und lenkt {1} ab.

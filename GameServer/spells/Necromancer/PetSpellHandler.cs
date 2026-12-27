@@ -44,9 +44,10 @@ namespace DOL.GS.Spells
                 return;
 
             int powerCost = PowerCost(playerCaster);
+            int powerSpent = 0;
 
             if (powerCost > 0)
-                playerCaster.ChangeMana(playerCaster, eManaChangeType.Spell, -powerCost);
+                powerSpent = -playerCaster.ChangeMana(playerCaster, eManaChangeType.Spell, -powerCost);
 
             if (playerCaster.ControlledBrain is NecromancerPetBrain petBrain && Spell.SubSpellID > 0)
             {
@@ -55,7 +56,7 @@ namespace DOL.GS.Spells
                 if (spell != null && spell.SubSpellID == 0)
                 {
                     spell.Level = Spell.Level;
-                    petBrain.OnOwnerFinishPetSpellCast(spell, SpellLine, target);
+                    petBrain.OnOwnerFinishPetSpellCast(spell, SpellLine, target, powerSpent);
                 }
             }
 

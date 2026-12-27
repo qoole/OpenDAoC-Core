@@ -8,5 +8,9 @@ AI.Brain.Necromancer.PetTooFarBeLostSec:	Il tuo pet è troppo lontano da te e sa
 AI.Brain.Necromancer.HaveLostBondToPet:		Hai perso il tuo legame con il pet.
 AI.Brain.Necromancer.SpellNoLongerInQueue:	Incantesimo {0} non è più in coda {1}.
 AI.Brain.Necromancer.NoPower:				You don't have enough power to cast that!
+AI.Brain.Necromancer.SpellTargetLost:		{0} non ha lanciato {1}, il suo bersaglio è morto o scomparso.
+AI.Brain.Necromancer.PetUnableToCast:		{0} non ha lanciato {1}, è stordito, ipnotizzato o ridotto al silenzio.
+AI.Brain.Necromancer.SpellNotCast:			{0} non ha lanciato {1}, l'incantesimo è stato interrotto o rifiutato.
+AI.Brain.Necromancer.PowerReturned:			Recuperi {0} punti potere.
 AI.Brain.StandardMobBrain.YouProtDist:		Stai proteggendo {0} e distraendo {1}.
 

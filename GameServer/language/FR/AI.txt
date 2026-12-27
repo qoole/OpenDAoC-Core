@@ -8,5 +8,9 @@ AI.Brain.Necromancer.PetTooFarBeLostSec:	Votre servant est trop éloigné de vou
 AI.Brain.Necromancer.HaveLostBondToPet:		Le lien entre vous et votre servant vient d'être rompu.
 AI.Brain.Necromancer.SpellNoLongerInQueue:	Le sort {0} n'est plus dans la file d'attente {1}.
 AI.Brain.Necromancer.NoPower:				Vous n'avez pas assez d'énergie pour incanter ce sort!
+AI.Brain.Necromancer.SpellTargetLost:		{0} n'a pas lancé {1}, sa cible est morte ou a disparu.
+AI.Brain.Necromancer.PetUnableToCast:		{0} n'a pas lancé {1}, il est étourdi, hypnotisé ou réduit au silence.
+AI.Brain.Necromancer.SpellNotCast:			{0} n'a pas lancé {1}, le sort a été interrompu ou refusé.
+AI.Brain.Necromancer.PowerReturned:			Vous récupérez {0} points d'énergie.
 AI.Brain.StandardMobBrain.YouProtDist:		Vous protégez {0} et distrayez {1}.
 
