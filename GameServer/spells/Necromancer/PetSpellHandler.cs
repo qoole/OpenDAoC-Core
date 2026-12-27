@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using DOL.AI.Brain;
 using DOL.GS.PacketHandler;
 using DOL.Language;
@@ -44,9 +45,20 @@ namespace DOL.GS.Spells
                 return;
 
             int powerCost = PowerCost(playerCaster);
+            int powerSpent = powerCost > 0 ? -playerCaster.ChangeMana(playerCaster, eManaChangeType.Spell, -powerCost) : 0;
+            List<Spell> disabledSpells = [];
 
-            if (powerCost > 0)
-                playerCaster.ChangeMana(playerCaster, eManaChangeType.Spell, -powerCost);
+            if (Spell.RecastDelay > 0 && m_startReuseTimer)
+            {
+                foreach (Spell spell in SkillBase.GetSpellList(SpellLine.KeyName))
+                {
+                    if (spell.SpellType == Spell.SpellType && spell.RecastDelay == Spell.RecastDelay && spell.Group == Spell.Group)
+                    {
+                        Caster.DisableSkill(spell, spell.RecastDelay);
+                        disabledSpells.Add(spell);
+                    }
+                }
+            }
 
             if (playerCaster.ControlledBrain is NecromancerPetBrain petBrain && Spell.SubSpellID > 0)
             {
@@ -55,16 +67,7 @@ namespace DOL.GS.Spells
                 if (spell != null && spell.SubSpellID == 0)
                 {
                     spell.Level = Spell.Level;
-                    petBrain.OnOwnerFinishPetSpellCast(spell, SpellLine, target);
-                }
-            }
-
-            if (Spell.RecastDelay > 0 && m_startReuseTimer)
-            {
-                foreach (Spell spell in SkillBase.GetSpellList(SpellLine.KeyName))
-                {
-                    if (spell.SpellType == Spell.SpellType && spell.RecastDelay == Spell.RecastDelay && spell.Group == Spell.Group)
-                        Caster.DisableSkill(spell, spell.RecastDelay);
+                    petBrain.OnOwnerFinishPetSpellCast(spell, SpellLine, target, powerSpent, disabledSpells);
                 }
             }
         }

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using DOL.Events;
 using DOL.GS;
 using DOL.GS.PacketHandler;
@@ -44,8 +46,10 @@ namespace DOL.AI.Brain
 
         #region Events
 
-        public void OnOwnerFinishPetSpellCast(Spell spell, SpellLine spellLine, GameLiving target)
+        public void OnOwnerFinishPetSpellCast(Spell spell, SpellLine spellLine, GameLiving target, int powerSpent, List<Spell> disabledSpells)
         {
+            _spellCosts.Add(spell, new(powerSpent, disabledSpells));
+
             if (Body.IsCasting)
                 MessageToOwner(LanguageMgr.GetTranslation((Owner as GamePlayer).Client.Account.Language, "AI.Brain.Necromancer.CastSpellAfterAction", Body.Name), eChatType.CT_System, Owner as GamePlayer);
 
@@ -88,7 +92,7 @@ namespace DOL.AI.Brain
                         break;
 
                     case CastFailedEventArgs.Reasons.NotEnoughPower:
-                        TryRemoveSpellFromQueue(out _);
+                        TryRemoveSpellFromQueue(m_spellQueue, out _);
                         MessageToOwner(LanguageMgr.GetTranslation((Owner as GamePlayer).Client.Account.Language,
                             "AI.Brain.Necromancer.NoPower", Body.Name), eChatType.CT_SpellResisted, Owner as GamePlayer);
                         break;
@@ -101,6 +105,30 @@ namespace DOL.AI.Brain
         #endregion
 
         #region Spell Queue
+
+        /// <summary>
+        /// What the owner spent on the spells ordered. The key is the ordered instance, which the pet casts only once.
+        /// </summary>
+        private readonly ConditionalWeakTable<Spell, SpellCost> _spellCosts = new();
+
+        private record SpellCost(int Power, List<Spell> DisabledSpells);
+
+        /// <summary>
+        /// Called when a spell loses its place to a newer one. Since patch 1.79, its cost is refunded and its reuse timer is reset.
+        /// </summary>
+        public void OnSpellReplaced(Spell spell)
+        {
+            if (!_spellCosts.TryGetValue(spell, out SpellCost cost) || !_spellCosts.Remove(spell))
+                return;
+
+            foreach (Spell disabledSpell in cost.DisabledSpells)
+                Owner.DisableSkill(disabledSpell, 0);
+
+            if (cost.Power > 0)
+                Owner.ChangeMana(Owner, eManaChangeType.Spell, cost.Power);
+
+            MessageToOwner(LanguageMgr.GetTranslation((Owner as GamePlayer).Client.Account.Language, "AI.Brain.Necromancer.SpellNoLongerInQueue", spell.Name, Body.Name), eChatType.CT_Spell, Owner as GamePlayer);
+        }
 
         /// <summary>
         /// See if there are any spells queued up and if so, get the first one
@@ -121,7 +149,7 @@ namespace DOL.AI.Brain
             if (!Body.IsCasting)
                 CheckAttackSpellQueue();
 
-            return TryRemoveSpellFromQueue(out SpellQueueEntry entry) && CastSpell(entry.Spell, entry.SpellLine, entry.Target, true);
+            return TryRemoveSpellFromQueue(m_spellQueue, out SpellQueueEntry entry) && CastSpell(entry.Spell, entry.SpellLine, entry.Target, true);
         }
 
         /// <summary>
@@ -131,15 +159,8 @@ namespace DOL.AI.Brain
         {
             int spellsQueued = m_attackSpellQueue.Count;
 
-            for (int i = 0; i < spellsQueued; i++)
-            {
-                SpellQueueEntry entry = GetSpellFromAttackQueue();
-
-                if (entry == null || !CastSpell(entry.Spell, entry.SpellLine, entry.Target, true))
-                    continue;
-
-                RemoveSpellFromAttackQueue();
-            }
+            for (int i = 0; i < spellsQueued && TryRemoveSpellFromQueue(m_attackSpellQueue, out SpellQueueEntry entry); i++)
+                CastSpell(entry.Spell, entry.SpellLine, entry.Target, true);
         }
 
         /// <summary>
@@ -215,40 +236,15 @@ namespace DOL.AI.Brain
         }
 
         /// <summary>
-        /// Fetches a spell from the queue without removing it; the spell is removed *after* the spell has finished casting.
-        /// </summary>
-        /// <returns>The next spell or null, if no spell is in the queue.</returns>
-        private SpellQueueEntry GetSpellFromAttackQueue()
-        {
-            m_attackSpellQueue.TryPeek(out SpellQueueEntry spellQueueEntry);
-
-            if (spellQueueEntry != null)
-                DebugMessageToOwner(string.Format("Grabbing spell '{0}' from the start of the queue in order to cast it", spellQueueEntry.Spell.Name));
-
-            return spellQueueEntry;
-        }
-
-        /// <summary>
         /// Removes the spell that is first in the queue.
         /// </summary>
-        private bool TryRemoveSpellFromQueue(out SpellQueueEntry spellQueueEntry)
+        private bool TryRemoveSpellFromQueue(ConcurrentQueue<SpellQueueEntry> queue, out SpellQueueEntry spellQueueEntry)
         {
-            if (!m_spellQueue.TryDequeue(out spellQueueEntry))
+            if (!queue.TryDequeue(out spellQueueEntry))
                 return false;
 
             DebugMessageToOwner(string.Format("Removing spell '{0}' from the start of the queue", spellQueueEntry.Spell.Name));
             return true;
-        }
-
-        /// <summary>
-        /// Removes the spell that is first in the queue.
-        /// </summary>
-        public void RemoveSpellFromAttackQueue()
-        {
-            m_attackSpellQueue.TryDequeue(out SpellQueueEntry spellQueueEntry);
-
-            if (spellQueueEntry != null)
-                DebugMessageToOwner(string.Format("Removing spell '{0}' from the start of the queue", spellQueueEntry.Spell.Name));
         }
 
         /// <summary>
@@ -260,13 +256,11 @@ namespace DOL.AI.Brain
         /// <param name="target">The target to cast the spell on.</param>
         private void AddToSpellQueue(Spell spell, SpellLine spellLine, GameLiving target)
         {
-            SpellQueueEntry spellQueueEntry = null;
-
             while (m_spellQueue.Count >= 2)
-                m_spellQueue.TryDequeue(out spellQueueEntry);
-
-            if (spellQueueEntry != null)
-                MessageToOwner(LanguageMgr.GetTranslation((Owner as GamePlayer).Client.Account.Language, "AI.Brain.Necromancer.SpellNoLongerInQueue", spellQueueEntry.Spell.Name, Body.Name), eChatType.CT_Spell, Owner as GamePlayer);
+            {
+                if (m_spellQueue.TryDequeue(out SpellQueueEntry spellQueueEntry))
+                    OnSpellReplaced(spellQueueEntry.Spell);
+            }
 
             DebugMessageToOwner(string.Format("Adding spell '{0}' to the end of the queue", spell.Name));
             m_spellQueue.Enqueue(new SpellQueueEntry(spell, spellLine, target));
@@ -281,13 +275,11 @@ namespace DOL.AI.Brain
         /// <param name="target">The target to cast the spell on.</param>
         private void AddToAttackSpellQueue(Spell spell, SpellLine spellLine, GameLiving target)
         {
-            SpellQueueEntry spellQueueEntry = null;
-
             while (m_attackSpellQueue.Count >= 2)
-                m_attackSpellQueue.TryDequeue(out spellQueueEntry);
-
-            if (spellQueueEntry != null)
-                MessageToOwner(LanguageMgr.GetTranslation((Owner as GamePlayer).Client.Account.Language, "AI.Brain.Necromancer.SpellNoLongerInQueue", spellQueueEntry.Spell.Name, Body.Name), eChatType.CT_Spell, Owner as GamePlayer);
+            {
+                if (m_attackSpellQueue.TryDequeue(out SpellQueueEntry spellQueueEntry))
+                    OnSpellReplaced(spellQueueEntry.Spell);
+            }
 
             DebugMessageToOwner(string.Format("Adding spell '{0}' to the end of the queue", spell.Name));
             m_attackSpellQueue.Enqueue(new SpellQueueEntry(spell, spellLine, target));

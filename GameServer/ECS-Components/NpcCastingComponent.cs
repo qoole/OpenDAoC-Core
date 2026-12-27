@@ -20,6 +20,9 @@ namespace DOL.GS
             get => base.QueuedSpellHandler;
             protected set
             {
+                if (value != null && base.QueuedSpellHandler != null && base.QueuedSpellHandler != value)
+                    (_npcOwner.Brain as NecromancerPetBrain)?.OnSpellReplaced(base.QueuedSpellHandler.Spell);
+
                 base.QueuedSpellHandler = value;
 
                 if (base.QueuedSpellHandler != null)
